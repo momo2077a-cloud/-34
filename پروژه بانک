@@ -1,0 +1,145 @@
+from abc import ABC, abstractmethod
+from datetime import datetime
+import hashlib
+import json
+import os
+
+
+
+class BankException(Exception):
+    pass
+
+class UnauthorizedAccess(BankException):
+    pass
+
+class InsufficientBalance(BankException):
+    pass
+
+class UserNotFound(BankException):
+    pass
+
+
+
+class Person(ABC):
+    def __init__(self, username: str, password: str):
+        self.username = username
+        self.password = self._hash_password(password)
+        self.role = None
+
+    def _hash_password(self, password: str) -> str:
+        return hashlib.sha256(password.encode()).hexdigest()
+
+    def check_password(self, password: str) -> bool:
+        return self.password == self._hash_password(password)
+
+# ===================== Roles =====================
+
+class Admin(Person):
+    def __init__(self, username, password):
+        super().__init__(username, password)
+        self.role = "ADMIN"
+
+class Employee(Person):
+    def __init__(self, username, password):
+        super().__init__(username, password)
+        self.role = "EMPLOYEE"
+
+class Customer(Person):
+    def __init__(self, username, password):
+        super().__init__(username, password)
+        self.role = "CUSTOMER"
+        self.account = Account(username)
+
+
+class Transaction:
+    def __init__(self, type_: str, amount: float):
+        self.type = type_
+        self.amount = amount
+        self.time = datetime.now()
+
+class Account:
+    def __init__(self, owner: str):
+        self.owner = owner
+        self.balance = 0.0
+        self.transactions = []
+
+    def deposit(self, amount: float):
+        self.balance += amount
+        self.transactions.append(Transaction("DEPOSIT", amount))
+
+    def withdraw(self, amount: float):
+        if amount > self.balance:
+            raise InsufficientBalance("Insufficient balance")
+        self.balance -= amount
+        self.transactions.append(Transaction("WITHDRAW", amount))
+
+
+
+class Logger:
+    _instance = None
+
+    def __new__(cls, file="log.txt"):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+            cls._instance.file = file
+        return cls._instance
+
+    def log(self, role, action, detail):
+        with open(self.file, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now()}] {role} | {action} | {detail}\n")
+
+
+class Database:
+    def __init__(self, file="users.json"):
+        self.file = file
+
+    def save(self, users: dict):
+        data = {
+            u: {
+                "role": obj.role,
+                "password": obj.password
+            } for u, obj in users.items()
+        }
+        with open(self.file, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+
+
+
+class BankSystem:
+    def __init__(self):
+        self.users = {}
+        self.logger = Logger()
+        self.db = Database()
+
+    def register(self, user: Person):
+        self.users[user.username] = user
+        self.db.save(self.users)
+
+    def login(self, username, password):
+        user = self.users.get(username)
+        if not user or not user.check_password(password):
+            raise UnauthorizedAccess("Invalid credentials")
+        self.logger.log(user.role, "LOGIN", username)
+        return user
+
+    def create_employee(self, admin: Admin, username, password):
+        if admin.role != "ADMIN":
+            raise UnauthorizedAccess()
+        emp = Employee(username, password)
+        self.register(emp)
+        self.logger.log(admin.role, "CREATE_EMPLOYEE", username)
+
+    def create_customer(self, employee: Employee, username, password):
+        if employee.role != "EMPLOYEE":
+            raise UnauthorizedAccess()
+        cust = Customer(username, password)
+        self.register(cust)
+        self.logger.log(employee.role, "CREATE_CUSTOMER", username)
+
+    def deposit(self, customer: Customer, amount):
+        customer.account.deposit(amount)
+        self.logger.log(customer.role, "DEPOSIT", amount)
+
+    def withdraw(self, customer: Customer, amount):
+        customer.account.withdraw(amount)
+        self.logger.log(customer.role, "WITHDRAW", amount)
